@@ -3577,10 +3577,12 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
       return Sys::fail(d::EFAULT_);
   }
   Address peer;
+  // accept4, not accept: Android's app seccomp filter allows only what bionic calls, which is
+  // accept4 (its accept() too). A raw SYS_accept there ends the guest process with SIGSYS.
   int conn = pthread_cancel::use_cancel_syscall()
                  ? static_cast<int>(pthread_cancel::raw_or_cancel(
-                       SYS_accept, fd, reinterpret_cast<long>(peer.ptr()),
-                       reinterpret_cast<long>(&peer.len)))
+                       SYS_accept4, fd, reinterpret_cast<long>(peer.ptr()),
+                       reinterpret_cast<long>(&peer.len), 0))
                  : accept(fd, peer.ptr(), &peer.len);
   if (conn < 0) return Sys::fail(d::err(errno));
   // Through the loopback interface everything is the device's own, whatever address it used.
