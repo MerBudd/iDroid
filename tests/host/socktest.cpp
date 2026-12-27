@@ -2010,6 +2010,33 @@ int main() {
   int server = static_cast<int>(r.v0);
   check("accept", r.err == 0 && server >= 0);
 
+  // As a cancellation point, accept() makes a raw system call. It has to be accept4, the one
+  // bionic uses: Android's app seccomp filter ends a process that calls accept.
+  {
+    static long s_accept_num = 0, s_accept_flags = -1;
+    idroid::pthread_cancel::g_cancel_syscall = [](const uint32_t*, long num, long a0, long a1, long a2,
+                                                  long a3, long, long) -> long {
+      s_accept_num = num;
+      s_accept_flags = a3;
+      const long fd = syscall(num, a0, a1, a2, a3);
+      return fd < 0 ? -errno : fd;
+    };
+    uint32_t cflags = idroid::pthread_cancel::kInitialFlags;
+    int second = static_cast<int>(call(B_socket, {2, SOCK_STREAM, 0}).v0);
+    r = call(B_connect, {static_cast<uint64_t>(second), G(kAddr), 16});
+    check("second connect to the listener", r.err == 0);
+    *P<uint32_t>(kLen) = 16;
+    {
+      idroid::pthread_cancel::CancelPointGuard g(&cflags);
+      r = call(B_accept, {static_cast<uint64_t>(listener), G(kPeer), G(kLen)});
+    }
+    idroid::pthread_cancel::g_cancel_syscall = nullptr;
+    check("accept as a cancellation point uses accept4",
+          r.err == 0 && s_accept_num == SYS_accept4 && s_accept_flags == 0);
+    if (r.err == 0) close(static_cast<int>(r.v0));
+    close(second);
+  }
+
   // The urgent byte arrives first, then a normal one. A recv that asks for the urgent
   // byte must get it, not the normal byte that follows it in the stream.
   const char urgent = 'A', normal = 'B';
